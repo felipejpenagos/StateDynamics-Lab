@@ -1,90 +1,85 @@
-## StateDynamics Lab
-#### An ongoing interdisciplinary project within Duke's DSML, Data Science and Machine Learning (CEE690) course.
-This project builds a data-driven control framework where a firm's quarterly financial condition is treated as a **state variable** evolving under uncertainty. Using supervised learning, probabilistic modeling, and reinforcement learning, we estimate how firms transition across states and how different managerial actions influence long-run financial health.
+<div align="center">
 
-We model the system as a controlled stochastic process:
+# StateDynamics Lab
 
-```math
-x_{t+1} = f(x_t, a_t) + \varepsilon_t,
-```
+### A Health Score and Optimal Interventions for Firms, Learned from Financial Statements
 
-where:
-- $x_t \in \mathbb{R}^d$ represents a vector of engineered financial ratios (profitability, leverage, liquidity, etc.),
-- $a_t$ represents discrete interventions available to management,
-- $f$ is an empirically learned transition function,
-- $\varepsilon_t$ captures shocks and unmodeled structure.
+[![Report](https://img.shields.io/badge/Progress%20report-PDF-B31B1B?style=flat-square&logo=adobeacrobatreader&logoColor=white)](DSML_Control_Theory_RL_Progress_Report.pdf)
+[![Duke](https://img.shields.io/badge/Duke-CEE%20690%20Data%20Science%20%26%20ML-00539B?style=flat-square)](#about)
+[![Status](https://img.shields.io/badge/status-in%20progress-555555?style=flat-square)](#status)
+
+**Felipe Jaramillo** and **Saemin Kim** · Duke University · Fall 2025
+
+</div>
 
 ---
 
-## 1. Learning the Environment (Supervised ML)
+Most distress models answer a yes-or-no question: will this firm fail? This project asks the question a manager or restructuring investor actually faces: given where the firm stands today, how healthy is it, and which action makes it stronger next quarter?
 
-To approximate the transition map $f(x_t, a_t)$, we train regression models on historical firm-quarter data. This step converts raw financial statements into a **stochastic simulator** capable of generating realistic future trajectories under any action sequence.
+The idea borrows from chess engines, which score a position and then search for the move that improves it. Here, a firm's quarterly financial condition is the **state**, management decisions are **actions**, and the goal is a policy that maps one to the other.
 
-Formally, the model provides:
+$$
+x_{t+1} = f(x_t, a_t) + \varepsilon_t
+$$
 
-```math
-\hat{x}_{t+1} = \mathbb{E}[x_{t+1}\mid x_t, a_t], \qquad \varepsilon_t \sim \hat{p}(\cdot \mid x_t, a_t)
+- $x_t \in \mathbb{R}^d$ is a vector of financial ratios: profitability, leverage, and liquidity
+- $a_t \in$ {Reinvest, Refinance, Cost-cut, Hold}, inferred from changes in capex, debt, and SG&A
+- $f$ is a transition function learned from historical firm-quarters
+- $\varepsilon_t$ captures shocks and unmodeled structure
+
+<div align="center">
+<img width="460" alt="Two-layer workflow: learned environment and optimal control" src="https://github.com/user-attachments/assets/ff32a824-c515-4023-b134-735147a38286" />
+</div>
+
+## Layer A: learning the environment
+
+Supervised models (logistic regression, random forest, gradient boosting) learn the transition map and turn raw statements into a **stochastic simulator** that can roll a firm forward under any sequence of actions:
+
+$$
+\hat{x}_{t+1} = \mathbb{E}[x_{t+1} \mid x_t, a_t], \qquad \varepsilon_t \sim \hat{p}(\cdot \mid x_t, a_t)
+$$
+
+The same models produce a continuous **health score** that combines forecast returns and distress probability:
+
+$$
+V(x_t) = \alpha\, \hat{r}_{t+1} - \beta\, \hat{P}(\text{distress})_t
+$$
+
+Validation uses expanding-window time-series cross-validation, so no future data leaks into training.
+
+## Layer B: optimal decisions
+
+With transitions learned and $V$ as the reward, choosing interventions becomes a finite-horizon stochastic control problem:
+
+$$
+V(x_t) = \max_{a \in \mathcal{A}} \Big[ r(x_t, a) + \gamma\, \mathbb{E}\big[V(x_{t+1}) \mid x_t, a\big] \Big]
+$$
+
+It is approximated with tabular Q-learning over states clustered into about 50 prototypes with k-means:
+
+$$
+Q(x_t,a_t) \leftarrow r(x_t,a_t) + \gamma \max_{a'} Q(x_{t+1}, a'), \qquad \pi^*(x_t) = \arg\max_a Q(x_t, a)
+$$
+
+## Status
+
+The [progress report](DSML_Control_Theory_RL_Progress_Report.pdf) covers a pilot on 10 large-cap firms across five sectors (67 firm-quarters from SEC filings). Early results, which the report treats as preliminary given the small sample:
+
+| Component | Result |
+|---|---|
+| Distress classification (random forest, 5-fold CV) | 78% accuracy |
+| Transition model, out-of-sample R² | ROA 0.76 · Debt/Equity 0.71 · Current ratio 0.68 |
+| Most predictive features for distress | Operating margin, debt/equity, current ratio |
+| Early policy behavior | High-leverage states favor refinancing; low-liquidity states favor cost cuts |
+
+Next steps in the report: expand to 50+ firms from WRDS Compustat, add macro features (Fed funds rate, VIX, GDP growth), and evaluate policies with Monte Carlo rollouts and bootstrap confidence intervals.
+
+## Repository contents
+
+```
+DSML_Control_Theory_RL_Progress_Report.pdf   progress report (7 pages)
 ```
 
-enabling Monte Carlo evaluation of alternative policies. This replaces closed-form structural models with a purely data-driven dynamics estimator.
+## About
 
----
-
-## 2. Defining a Health or Value Function
-
-A key component is a continuous **state evaluation function** mapping financial conditions to a scalar "health score":
-
-```math
-V(x_t) = g\!\left(\hat{r}_{t+1}, \hat{p}_{\text{distress}}(x_t)\right)
-```
-
-where $g(\cdot)$ combines ML-based forecasts of future returns and distress risk into a single interpretable metric. This score serves two purposes:
-
-1. It provides smooth gradients between "healthy" and "distressed" states.
-2. It becomes the **reward signal** for optimal control.
-
----
-
-## 3. Optimal Decision-Making (Control + RL)
-
-With $V(x)$ defined and transitions learned, the corporate decision problem becomes a finite-horizon stochastic control problem:
-
-```math
-V^\pi(x_t) = \mathbb{E}\left[ \sum_{k=0}^{T} \gamma^k \, r(x_{t+k}, a_{t+k}) \;\middle|\; \pi \right],
-```
-
-where $\pi$ is a policy mapping states to actions. The optimal policy satisfies the Bellman equation:
-
-```math
-V(x_t) = \max_{a \in \mathcal{A}} \left[ r(x_t, a) + \gamma \, \mathbb{E}[V(x_{t+1})\mid x_t, a] \right].
-```
-
-We approximate this by Q-learning:
-
-```math
-Q(x_t,a_t) \leftarrow r(x_t,a_t) + \gamma \max_{a'} Q(x_{t+1}, a'),
-```
-
-yielding a data-driven policy $\pi^*(x_t)=\arg\max_{a} Q(x_t,a)$.
-
-This helps infer *which interventions tend to produce healthier firms over time*, conditional on current financial structure.
-
-<img width="552" height="696" alt="workflow_proposed" src="https://github.com/user-attachments/assets/ff32a824-c515-4023-b134-735147a38286" />
-
----
-
-## 4. Motivation/Deliverables
-The approach integrates:
-- **Supervised learning** for empirical learning,  
-- **Probabilistic modeling** for uncertainty quantification,  
-- **Reinforcement learning** for sequential decision-making,  
-- **Corporate finance** for mapping actions to financial trajectories.
-
-A huge subset of machine learning research or applications focuses in forecasting. With this project, we aim to generalize a framework for reacting.
-That is, given that an uncertain situation occurs, we must answer: what is the optimal decision (or set of decisions) a company can take to increase its probabilities
-of reaching a predetermined success benchmark? Alternatively, the set of steps (turnaround) that minimizes (addresses) the probability of financial distress.
-
-The resulting system can:
-- simulate paths for thousands of firm-years,  
-- evaluate counterfactual strategies,  
-- and learn policies that reduce distress risk over multi-quarter horizons.
+Course project for CEE 690, Data Science and Machine Learning, at Duke University (Fall 2025).
